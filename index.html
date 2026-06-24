@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🚀 스페이스 슈터</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #050510;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    color: #c4b5fd;
+    user-select: none;
+  }
+  h1 { font-size: 20px; font-weight: 500; color: #a78bfa; letter-spacing: 2px; margin-bottom: 10px; }
+  #ui {
+    display: flex; gap: 20px; align-items: center;
+    padding: 8px 20px;
+    background: rgba(255,255,255,0.04);
+    border: 0.5px solid rgba(167,139,250,0.2);
+    border-radius: 8px; margin-bottom: 10px; font-size: 14px; color: #9ca3af;
+  }
+  #ui strong { color: #e9d5ff; font-weight: 500; }
+  #bulletCount { color: #facc15; font-weight: 500; }
+  #killBar { display: flex; align-items: center; gap: 6px; }
+  #killPips { display: flex; gap: 3px; }
+  .pip { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,0.15); transition: background 0.1s; }
+  .pip.filled { background: #f97316; box-shadow: 0 0 4px #f97316; }
+  #powerCount { color: #f97316; font-weight: 500; }
+  #gameWrap { position: relative; }
+  #gameCanvas {
+    display: block; background: #0a0a1a;
+    border-radius: 10px; border: 1px solid rgba(167,139,250,0.15); cursor: crosshair;
+  }
+  #overlay {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(5,5,16,0.88); border-radius: 10px;
+  }
+  #overlay .emoji { font-size: 48px; margin-bottom: 12px; }
+  #overlay h2 { color: #a78bfa; font-size: 24px; font-weight: 500; margin-bottom: 10px; }
+  #overlay p { color: #9ca3af; font-size: 14px; text-align: center; line-height: 1.8; margin-bottom: 24px; }
+  #overlay p span { color: #facc15; }
+  #startBtn {
+    background: #534AB7; color: #EEEDFE; border: none; border-radius: 8px;
+    padding: 12px 36px; font-size: 16px; cursor: pointer; font-weight: 500; transition: background 0.15s;
+  }
+  #startBtn:hover { background: #7F77DD; }
+  #controls { margin-top: 12px; font-size: 12px; color: #4b5563; text-align: center; line-height: 1.8; }
+  #controls kbd {
+    background: rgba(255,255,255,0.08); border: 0.5px solid rgba(255,255,255,0.15);
+    border-radius: 4px; padding: 1px 6px; font-size: 11px; color: #9ca3af;
+  }
+</style>
+</head>
+<body>
+<h1>✦ SPACE SHOOTER ✦</h1>
+<div id="ui">
+  <span>점수 <strong id="scoreEl">0</strong></span>
+  <span>최고 <strong id="bestScoreEl">0</strong></span>
+  <span>레벨 <strong id="levelEl">1</strong></span>
+  <span>총알 <span id="bulletCount">×1</span></span>
+  <span id="killBar">킬 <span id="killPips"><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span></span></span>
+  <span>강화탄 <span id="powerCount">×0</span></span>
+  <span>목숨 <span id="livesEl">❤️❤️❤️❤️</span></span>
+</div>
+<div id="gameWrap">
+  <canvas id="gameCanvas" width="480" height="580"></canvas>
+  <div id="overlay">
+    <div class="emoji">🚀</div>
+    <h2>스페이스 슈터</h2>
+    <p>
+      외계인 침략을 막아라!<br>
+      적 처치 시 <span>10%</span> 확률로 💛 아이템 드롭 (총알+1)<br>
+      총알 <span>7개</span> 모이면 🔥 강탄으로 업그레이드!<br>
+      <span>3스테이지마다</span> 보스 등장! 처치 시 ❤️ 회복
+    </p>
+    <button id="startBtn">게임 시작</button>
+  </div>
+</div>
+<div id="controls">
+  <kbd>←</kbd> <kbd>→</kbd> 이동 &nbsp;|&nbsp; <kbd>Space</kbd> 발사 &nbsp;|&nbsp; 모바일: 터치로 조작
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const scoreEl = document.getElementById('scoreEl');
+const bestScoreEl = document.getElementById('bestScoreEl');
+let bestScore = parseInt(localStorage.getItem('spaceShooterBest')||'0');
+bestScoreEl.textContent = bestScore;
+const levelEl = document.getElementById('levelEl');
+const livesEl = document.getElementById('livesEl');
+const bulletCountEl = document.getElementById('bulletCount');
+const powerCountEl  = document.getElementById('powerCount');
+const killPipsEl    = document.getElementById('killPips');
+const overlay = document.getElementById('overlay');
+
+const INIT_LIVES = 4;
+let state, keys = {}, animId;
+
+function updateBulletUI(s) {
+  const tier = s.bulletTier || 0;
+  const flames = tier > 0 ? ' 🔥'.repeat(tier) : '';
+  bulletCountEl.textContent = '×' + s.bulletLevel + flames;
+}
+
+function findNearestTarget(s, bx, by) {
+  let best=null, bestDist=Infinity;
+  if (s.boss && s.boss.alive) {
+    const bo=s.boss, d=Math.hypot(bo.x+bo.w/2-bx, bo.y+bo.h/2-by);
+    if (d<bestDist) { bestDist=d; best={x:bo.x+bo.w/2, y:bo.y+bo.h/2}; }
+  }
+  for (let e of s.enemies) {
+    if (!e.alive) continue;
+    const d=Math.hypot(e.x+e.w/2-bx, e.y+e.h/2-by);
+    if (d<bestDist) { bestDist=d; best={x:e.x+e.w/2, y:e.y+e.h/2}; }
+  }
+  return best;
+}
+
+function updateKillBar(s) {
+  const pips = killPipsEl.children;
+  for (let i = 0; i < 10; i++)
+    pips[i].className = 'pip' + (i < s.killedCount ? ' filled' : '');
+  powerCountEl.textContent = '×' + s.powerShots;
+}
+
+// ── boss helpers ─────────────────────────────────────────────────────────────
+function isBossLevel(level) { return level % 3 === 0; }
+function bossHpForLevel(level) {
+  // 1st boss (lv3)=200, 2nd (lv6)=400, 3rd (lv9)=600 …
+  return (level / 3) * 200;
+}
+
+function makeBoss(level) {
+  const maxHp = bossHpForLevel(level);
+  return {
+    x: W / 2 - 50, y: 60,
+    w: 100, h: 60,
+    hp: maxHp, maxHp,
+    alive: true,
+    dx: 1.2 + level * 0.15,
+    dir: 1,
+    shootTimer: 0,
+    shootInterval: Math.max(20, 60 - level * 3),
+    phase: 0,          // 0=normal, 1=rage (hp<50%)
+    // tentacle angle animation
+    angle: 0,
+  };
+}
+
+// ── init ─────────────────────────────────────────────────────────────────────
+function initState(level, score, lives, bulletLevel, killedCount, powerShots, bulletTier) {
+  level      = level      || 1;
+  score      = score      || 0;
+  lives      = lives      != null ? lives : INIT_LIVES;
+  bulletLevel = bulletLevel || 1;
+  bulletTier  = bulletTier  || 0;
+  killedCount = killedCount || 0;
+  powerShots  = powerShots  || 0;
+
+  // UI updated after state built
+
+  const boss = isBossLevel(level) ? makeBoss(level) : null;
+
+  const enemies = [];
+  if (!boss) {
+    const rows = 2 + Math.min(level, 3);
+    for (let r = 0; r < rows; r++)
+      for (let col = 0; col < 8; col++)
+        enemies.push({ x: 50 + col*48, y: 40 + r*44, w: 32, h: 24, alive: true, type: r, hp: 1, maxHp: 1 });
+    // 2% 확률로 엘리트 적 1마리 (랜덤 위치)
+    if (Math.random() < 0.02) {
+      const er = Math.floor(Math.random() * rows);
+      const ec = Math.floor(Math.random() * 8);
+      const eliteHp = level * 100;
+      enemies.push({ x: 50 + ec*48, y: 40 + er*44 - 44, w: 38, h: 30, alive: true, type: 'elite', hp: eliteHp, maxHp: eliteHp });
+    }
+  }
+
+  return {
+    player: { x: W/2-18, y: H-70, w: 36, h: 28, speed: 5 },
+    bullets: [], enemyBullets: [],
+    enemies, items: [],
+    boss,
+    score, lives, bulletLevel, bulletTier, level,
+    killedCount, powerShots,
+    dir: 1,
+    enemyDx: level <= 3 ? 0.4 + level * 0.2 : 1.0 + (level - 3) * 0.08,
+    shootTimer: 0,
+    shootInterval: Math.max(40, 90 - level * 10),
+    gameOver: false, won: false,
+    shootCooldown: 0,
+    stars: Array.from({length: 90}, () => ({
+      x: Math.random()*W, y: Math.random()*H,
+      r: Math.random()*1.5+0.3, s: Math.random()*0.6+0.15,
+      twinkle: Math.random()*Math.PI*2
+    })),
+    flashTimer: 0,   // screen-flash on hit
+    bossEntry: boss ? 80 : 0,   // frames to animate boss entering
+  };
+}
+
+// ── draw helpers ──────────────────────────────────────────────────────────────
+function drawPlayer(p) {
+  ctx.save();
+  ctx.translate(p.x + p.w/2, p.y + p.h/2);
+  const g = ctx.createLinearGradient(0, -p.h/2, 0, p.h/2);
+  g.addColorStop(0, '#ddd6fe'); g.addColorStop(1, '#7c3aed');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(0,-p.h/2); ctx.lineTo(p.w/2,p.h/2);
+  ctx.lineTo(p.w*.2,p.h*.3); ctx.lineTo(-p.w*.2,p.h*.3);
+  ctx.lineTo(-p.w/2,p.h/2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#c4b5fd';
+  ctx.beginPath(); ctx.arc(0,0,6,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='rgba(251,191,36,0.85)';
+  ctx.beginPath(); ctx.ellipse(0,p.h/2+2,5,4,0,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+function drawEnemy(e) {
+  if (!e.alive) return;
+  const cx=e.x+e.w/2, cy=e.y+e.h/2;
+  ctx.save(); ctx.translate(cx,cy);
+  // 엘리트 적
+  if (e.type === 'elite') {
+    const t = Date.now()*0.003;
+    ctx.shadowColor='#00ffcc'; ctx.shadowBlur=18;
+    ctx.fillStyle='#00ffcc';
+    ctx.beginPath();
+    for (let i=0;i<6;i++) {
+      const a=i*Math.PI/3+t, a2=a+Math.PI/6;
+      if(i===0) ctx.moveTo(Math.cos(a)*16,Math.sin(a)*16);
+      else ctx.lineTo(Math.cos(a)*16,Math.sin(a)*16);
+      ctx.lineTo(Math.cos(a2)*8,Math.sin(a2)*8);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.shadowBlur=0;
+    // 눈
+    ctx.fillStyle='#0a0a1a';
+    ctx.beginPath(); ctx.arc(-4,-3,3,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(4,-3,3,0,Math.PI*2); ctx.fill();
+    // HP 바
+    const bw=34, bh=4, bx=-bw/2, by=13;
+    ctx.fillStyle='rgba(0,0,0,0.5)'; ctx.fillRect(bx,by,bw,bh);
+    ctx.fillStyle='#00ffcc';
+    ctx.fillRect(bx,by,bw*(e.hp/e.maxHp),bh);
+    ctx.restore();
+    return;
+  }
+  const colors=['#f97316','#ef4444','#facc15'];
+  ctx.fillStyle=colors[e.type%3];
+  if (e.type===0) {
+    ctx.beginPath(); ctx.arc(0,0,13,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#0a0a1a';
+    ctx.beginPath(); ctx.arc(-4,-3,3,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(4,-3,3,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(0,5,2,0,Math.PI); ctx.fill();
+  } else if (e.type===1) {
+    ctx.beginPath();
+    for (let i=0;i<5;i++) {
+      const a=(i*Math.PI*2/5)-Math.PI/2, a2=a+Math.PI/5;
+      if(i===0) ctx.moveTo(Math.cos(a)*13,Math.sin(a)*13);
+      else ctx.lineTo(Math.cos(a)*13,Math.sin(a)*13);
+      ctx.lineTo(Math.cos(a2)*6,Math.sin(a2)*6);
+    }
+    ctx.closePath(); ctx.fill();
+  } else {
+    ctx.fillRect(-14,-8,28,16);
+    ctx.fillRect(-8,-14,6,6); ctx.fillRect(2,-14,6,6);
+  }
+  ctx.restore();
+}
+
+function drawBoss(boss) {
+  if (!boss || !boss.alive) return;
+  const cx = boss.x + boss.w/2;
+  const cy = boss.y + boss.h/2;
+  const rage = boss.hp < boss.maxHp * 0.5;
+  const t = Date.now() * 0.002;
+  boss.angle = t;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // glow
+  ctx.shadowColor = rage ? '#ef4444' : '#a855f7';
+  ctx.shadowBlur = 28;
+
+  // body
+  const bodyColor = rage ? '#ef4444' : '#a855f7';
+  ctx.fillStyle = bodyColor;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, boss.w/2, boss.h/2, 0, 0, Math.PI*2);
+  ctx.fill();
+
+  // inner ring
+  ctx.strokeStyle = rage ? '#fca5a5' : '#ddd6fe';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, boss.w/2 - 12, boss.h/2 - 10, 0, 0, Math.PI*2);
+  ctx.stroke();
+
+  // eyes
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#0a0a1a';
+  ctx.beginPath(); ctx.arc(-14, -8, 7, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(14, -8, 7, 0, Math.PI*2); ctx.fill();
+  // eye pupils
+  ctx.fillStyle = rage ? '#fca5a5' : '#e9d5ff';
+  ctx.beginPath(); ctx.arc(-14+Math.cos(t)*2, -8+Math.sin(t)*2, 3, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(14+Math.cos(t+1)*2, -8+Math.sin(t+1)*2, 3, 0, Math.PI*2); ctx.fill();
+
+  // angry brow when rage
+  if (rage) {
+    ctx.strokeStyle = '#fca5a5';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(-20,-16); ctx.lineTo(-8,-12); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(20,-16); ctx.lineTo(8,-12); ctx.stroke();
+  }
+
+  // tentacles / spikes
+  const spikes = rage ? 8 : 6;
+  for (let i = 0; i < spikes; i++) {
+    const a = (i / spikes) * Math.PI * 2 + boss.angle * 0.5;
+    const r1 = boss.w/2 + 4;
+    const r2 = boss.w/2 + 18 + Math.sin(boss.angle * 2 + i) * 6;
+    ctx.strokeStyle = rage ? '#fca5a5' : '#c084fc';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a)*r1, Math.sin(a)*r1);
+    ctx.lineTo(Math.cos(a)*r2, Math.sin(a)*r2);
+    ctx.stroke();
+  }
+
+  ctx.shadowBlur = 0;
+  ctx.restore();
+
+  // HP bar
+  const barW = boss.w + 40;
+  const barX = cx - barW/2;
+  const barY = boss.y + boss.h + 10;
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(barX, barY, barW, 8);
+  const ratio = Math.max(0, boss.hp / boss.maxHp);
+  const barColor = ratio > 0.5 ? '#a855f7' : ratio > 0.25 ? '#f97316' : '#ef4444';
+  ctx.fillStyle = barColor;
+  ctx.fillRect(barX, barY, barW * ratio, 8);
+  ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+  ctx.lineWidth = 0.5;
+  ctx.strokeRect(barX, barY, barW, 8);
+
+  // HP text
+  ctx.fillStyle = '#e9d5ff';
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${boss.hp} / ${boss.maxHp}`, cx, barY + 20);
+  ctx.textAlign = 'left';
+
+  // BOSS label
+  ctx.fillStyle = rage ? '#fca5a5' : '#d8b4fe';
+  ctx.font = '500 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('👾 BOSS', cx, boss.y - 8);
+  ctx.textAlign = 'left';
+}
+
+function drawItem(item) {
+  ctx.save();
+  ctx.translate(item.x+item.r, item.y+item.r);
+  const pulse = 0.85 + 0.15*Math.sin(Date.now()*0.006);
+  ctx.scale(pulse,pulse);
+  ctx.shadowColor='#facc15'; ctx.shadowBlur=12;
+  ctx.fillStyle='#facc15';
+  ctx.beginPath(); ctx.arc(0,0,item.r,0,Math.PI*2); ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.fillStyle='#0a0a1a';
+  ctx.font=`bold ${Math.round(item.r*1.1)}px sans-serif`;
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText('+',0,1);
+  ctx.restore();
+}
+
+// ── update ────────────────────────────────────────────────────────────────────
+function updateLives(s) {
+  livesEl.textContent = '❤️'.repeat(Math.max(0, s.lives));
+}
+
+function update() {
+  const s = state;
+  if (s.gameOver || s.won) return;
+
+  // boss entry animation
+  if (s.bossEntry > 0) { s.bossEntry--; return; }
+
+  if (keys['ArrowLeft']||keys['a']) s.player.x = Math.max(0, s.player.x - s.player.speed);
+  if (keys['ArrowRight']||keys['d']) s.player.x = Math.min(W-s.player.w, s.player.x + s.player.speed);
+  if (s.shootCooldown > 0) s.shootCooldown--;
+  if ((keys[' ']||keys['ArrowUp']) && s.shootCooldown===0) {
+    fireBullets(s); s.shootCooldown = 12;
+  }
+
+  if (s.flashTimer > 0) s.flashTimer--;
+
+  // ── bullet vs enemies / boss ──
+  s.bullets = s.bullets.filter(b => {
+    if (b.homing) {
+      const target = findNearestTarget(s, b.x+b.w/2, b.y+b.h/2);
+      if (target) {
+        const dx=target.x-(b.x+b.w/2), dy=target.y-(b.y+b.h/2);
+        const len=Math.hypot(dx,dy)||1;
+        const tx=dx/len, ty=dy/len;
+        b.vx += (tx-b.vx)*b.turnRate; b.vy += (ty-b.vy)*b.turnRate;
+        const vl=Math.hypot(b.vx,b.vy)||1; b.vx/=vl; b.vy/=vl;
+      }
+      b.x += b.vx*b.spd; b.y += b.vy*b.spd;
+    } else {
+      b.y -= b.speed;
+    }
+
+    // hit boss
+    if (s.boss && s.boss.alive) {
+      const bo = s.boss;
+      if (b.x < bo.x+bo.w && b.x+b.w > bo.x && b.y < bo.y+bo.h && b.y+b.h > bo.y) {
+        bo.hp -= (b.dmg || 1);
+        // flashTimer removed
+        s.killedCount++; if (s.killedCount >= 10) { s.killedCount=0; s.powerShots++; } updateKillBar(s);
+        if (bo.hp <= 0) {
+          bo.hp = 0; bo.alive = false;
+          s.score += 500 + s.level * 100;
+          scoreEl.textContent = s.score;
+          s.lives++; updateLives(s); s.won = true;
+        }
+        return false;
+      }
+    }
+
+    // hit normal enemy
+    for (let e of s.enemies) {
+      if (e.alive && b.x<e.x+e.w && b.x+b.w>e.x && b.y<e.y+e.h && b.y+b.h>e.y) {
+        e.hp = (e.hp || 1) - (b.dmg || 1);
+        if (e.hp > 0) return false; // 아직 살아있음
+        e.alive = false;
+        if (e.type === 'elite') {
+          // 엘리트 처치: 탄환 3개 즉시 추가
+          s.bulletLevel = Math.min(s.bulletLevel + 3, 7);
+          updateBulletUI(s);
+          s.score += s.level * 500;
+        } else {
+          s.score += (e.type+1)*10;
+          if (Math.random() < 0.10)
+            s.items.push({ x: e.x+e.w/2-8, y: e.y, r: 8, speed: 1.5 });
+        }
+        scoreEl.textContent = s.score;
+        s.killedCount++; if (s.killedCount >= 10) { s.killedCount=0; s.powerShots++; } updateKillBar(s);
+        return false;
+      }
+    }
+    if (b.homing) return b.x > -30 && b.x < W+30 && b.y > -30 && b.y < H+30;
+    return b.y > -20;
+  });
+
+  // items
+  s.items = s.items.filter(item => {
+    const p = s.player;
+    const pcx = p.x+p.w/2, pcy = p.y+p.h/2;
+    const icx = item.x+item.r, icy = item.y+item.r;
+    const dx = pcx-icx, dy = pcy-icy;
+    const dist = Math.hypot(dx,dy)||1;
+    if (!item.vx) { item.vx=0; item.vy=item.speed; }
+    const tx=dx/dist*4.5, ty=dy/dist*4.5;
+    item.vx += (tx-item.vx)*0.12;
+    item.vy += (ty-item.vy)*0.12;
+    item.x += item.vx; item.y += item.vy;
+    if (Math.abs(dx)<item.r+p.w/2 && Math.abs(dy)<item.r+p.h/2) {
+      s.bulletLevel++;
+      if (s.bulletLevel > 7) {
+        s.bulletLevel = 1;
+        s.bulletTier = (s.bulletTier||0) + 1;
+      }
+      updateBulletUI(s);
+      return false;
+    }
+    return item.y < H+40 && item.x > -40 && item.x < W+40;
+  });
+
+  // ── boss movement + shooting ──
+  if (s.boss && s.boss.alive) {
+    const bo = s.boss;
+    bo.phase = bo.hp < bo.maxHp * 0.5 ? 1 : 0;
+    const spd = bo.dx * (bo.phase ? 1.6 : 1);
+    bo.x += spd * bo.dir;
+    if (bo.x + bo.w > W-10) { bo.dir=-1; bo.x=W-10-bo.w; }
+    if (bo.x < 10) { bo.dir=1; bo.x=10; }
+
+    bo.shootTimer++;
+    const interval = bo.phase ? Math.max(10, bo.shootInterval - 10) : bo.shootInterval;
+    if (bo.shootTimer >= interval) {
+      bo.shootTimer = 0;
+      const cx = bo.x + bo.w/2;
+      const cy = bo.y + bo.h;
+      // normal: 3-way, rage: 5-way
+      const ways = bo.phase ? 5 : 3;
+      for (let i=0; i<ways; i++) {
+        const angle = (Math.PI/2) + (i - (ways-1)/2) * 0.28;
+        s.enemyBullets.push({
+          x: cx-3, y: cy,
+          vx: Math.cos(angle) * 4,
+          vy: Math.sin(angle) * 4,
+          w: 6, h: 6, r: 3
+        });
+      }
+    }
+  }
+
+  if (!s.boss || !s.boss.alive) {
+  // ── normal enemy movement ──
+  let alive = s.enemies.filter(e=>e.alive);
+  if (alive.length===0) { s.won=true; return; }
+
+  const speed = s.enemyDx * (1 + (1-alive.length/s.enemies.length)*0.8);
+  let hitWall = false;
+  for (let e of alive) {
+    e.x += speed * s.dir;
+    if (e.x+e.w>W-10 || e.x<10) hitWall=true;
+  }
+  if (hitWall) { s.dir*=-1; }
+
+  s.shootTimer++;
+  if (s.shootTimer >= s.shootInterval) {
+    s.shootTimer=0;
+    const shooters = alive.filter((_,i)=>i%Math.ceil(alive.length/3)===0).slice(0,3);
+    for (let e of shooters)
+      s.enemyBullets.push({ x:e.x+e.w/2-2, y:e.y+e.h, vx:0, vy:3+s.level*0.5, w:4, h:10, r:0 });
+  }
+  } // end normal enemy block
+
+  // enemy bullets vs player (boss + normal 공통)
+  s.enemyBullets = s.enemyBullets.filter(b => {
+    b.x += b.vx; b.y += b.vy;
+    const p = s.player;
+    const hit = b.r
+      ? (Math.hypot(b.x-p.x-p.w/2, b.y-p.y-p.h/2) < b.r + 10)
+      : (b.x<p.x+p.w && b.x+b.w>p.x && b.y<p.y+p.h && b.y+b.h>p.y);
+    if (hit) {
+      s.lives--;
+      updateLives(s);
+      if (s.lives<=0) s.gameOver=true;
+      return false;
+    }
+    return b.y < H+20 && b.x > -20 && b.x < W+20;
+  });
+}
+
+function fireBullets(s) {
+  const p = s.player;
+  const cx = p.x+p.w/2, cy = p.y;
+  // 유도 강화탄
+  if (s.powerShots > 0) {
+    s.powerShots--; updateKillBar(s);
+    const target = findNearestTarget(s, cx, cy);
+    let vx=0, vy=-1;
+    if (target) { const dx=target.x-cx, dy=target.y-cy, len=Math.hypot(dx,dy)||1; vx=dx/len; vy=dy/len; }
+    s.bullets.push({ x:cx-7, y:cy, w:14, h:14, speed:0, power:true, dmg:10,
+      homing:true, vx, vy, spd:8, turnRate:0.06 });
+    return;
+  }
+  // 기존 다발 총알 항상 발사
+  const n=s.bulletLevel, spread=10;
+  const startX=cx-(n-1)*spread/2;
+  for (let i=0;i<n;i++)
+    s.bullets.push({ x:startX+i*spread-2, y:cy, w:4, h:13, speed:9, power:false, dmg:1, homing:false });
+  // tier 강탄 추가 발사
+  const tier = s.bulletTier || 0;
+  if (tier > 0) {
+    const dmg = 7 * Math.pow(2, tier - 1);
+    const sz = 8 + tier * 4;
+    s.bullets.push({ x:cx-sz/2, y:cy, w:sz, h:sz+6, speed:10, power:false, dmg, homing:false, tier });
+  }
+}
+
+// ── draw ─────────────────────────────────────────────────────────────────────
+function draw() {
+  ctx.fillStyle = '#0a0a1a';
+  ctx.fillRect(0,0,W,H);
+
+  const t = Date.now()*0.001;
+  for (let st of state.stars) {
+    const alpha = st.s*(0.6+0.4*Math.sin(t+st.twinkle));
+    ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(2)})`;
+    ctx.beginPath(); ctx.arc(st.x,st.y,st.r,0,Math.PI*2); ctx.fill();
+  }
+
+  // boss entry overlay
+  if (state.bossEntry > 0) {
+    const prog = 1 - state.bossEntry/80;
+    ctx.fillStyle = `rgba(168,85,247,${(0.3*prog).toFixed(2)})`;
+    ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#ddd6fe';
+    ctx.font = '500 22px sans-serif';
+    ctx.textAlign='center';
+    ctx.fillText('⚠️  보스 등장!', W/2, H/2);
+    ctx.font='14px sans-serif';
+    ctx.fillStyle='#c4b5fd';
+    ctx.fillText(`HP ${bossHpForLevel(state.level)}`, W/2, H/2+28);
+    ctx.textAlign='left';
+    drawPlayer(state.player);
+    return;
+  }
+
+  for (let e of state.enemies) drawEnemy(e);
+  if (state.boss) drawBoss(state.boss);
+  for (let item of state.items) drawItem(item);
+
+  // flash on boss hit
+  if (state.flashTimer > 0) {
+    ctx.fillStyle = `rgba(168,85,247,${(state.flashTimer*0.07).toFixed(2)})`;
+    ctx.fillRect(0,0,W,H);
+  }
+
+  for (let b of state.bullets) {
+    if (b.power && b.homing) {
+      // 유도탄
+      ctx.save();
+      const bcx=b.x+b.w/2, bcy=b.y+b.h/2;
+      const angle=Math.atan2(b.vy,b.vx);
+      ctx.translate(bcx,bcy); ctx.rotate(angle+Math.PI/2);
+      ctx.shadowColor='#f97316'; ctx.shadowBlur=18;
+      const tailG=ctx.createLinearGradient(0,6,0,18);
+      tailG.addColorStop(0,'rgba(251,191,36,0.9)'); tailG.addColorStop(1,'rgba(249,115,22,0)');
+      ctx.fillStyle=tailG;
+      ctx.beginPath(); ctx.ellipse(0,12,4,8,0,0,Math.PI*2); ctx.fill();
+      const mg=ctx.createLinearGradient(-7,-7,7,7);
+      mg.addColorStop(0,'#fde68a'); mg.addColorStop(1,'#f97316');
+      ctx.fillStyle=mg;
+      ctx.beginPath(); ctx.arc(0,0,7,0,Math.PI*2); ctx.fill();
+      ctx.shadowBlur=0; ctx.fillStyle='#fff8';
+      ctx.beginPath(); ctx.arc(0,-1,2,0,Math.PI*2); ctx.fill();
+      ctx.restore();
+    } else if (b.tier) {
+      // tier 강탄 — 보라/파랑 글로우, tier에 따라 색상 변화
+      ctx.save();
+      const tierColors=[['#a855f7','#6366f1'],['#ec4899','#f97316'],['#22d3ee','#06b6d4']];
+      const [c1,c2]=tierColors[(b.tier-1)%3];
+      ctx.shadowColor=c1; ctx.shadowBlur=16+b.tier*4;
+      const tg=ctx.createLinearGradient(b.x,b.y+b.h,b.x,b.y);
+      tg.addColorStop(0,c2); tg.addColorStop(1,c1);
+      ctx.fillStyle=tg;
+      ctx.beginPath(); ctx.roundRect(b.x,b.y,b.w,b.h,b.w/2); ctx.fill();
+      ctx.shadowBlur=0; ctx.restore();
+    } else if (b.power) {
+      ctx.save(); ctx.shadowColor='#f97316'; ctx.shadowBlur=14;
+      const pg=ctx.createLinearGradient(b.x,b.y+b.h,b.x,b.y);
+      pg.addColorStop(0,'#fbbf24'); pg.addColorStop(1,'#f97316');
+      ctx.fillStyle=pg;
+      ctx.beginPath(); ctx.roundRect(b.x,b.y,b.w,b.h,4); ctx.fill();
+      ctx.shadowBlur=0; ctx.restore();
+    } else {
+      ctx.fillStyle='#c4b5fd'; ctx.shadowColor='#a78bfa'; ctx.shadowBlur=7;
+      ctx.fillRect(b.x,b.y,b.w,b.h); ctx.shadowBlur=0;
+    }
+  }
+  for (let b of state.enemyBullets) {
+    ctx.shadowColor='#ef4444'; ctx.shadowBlur=5;
+    if (b.r) {
+      ctx.fillStyle='#f97316';
+      ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill();
+    } else {
+      ctx.fillStyle='#f97316';
+      ctx.fillRect(b.x,b.y,b.w,b.h);
+    }
+    ctx.shadowBlur=0;
+  }
+
+  drawPlayer(state.player);
+
+  if (state.won) {
+    ctx.fillStyle='rgba(10,10,26,0.72)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#a78bfa'; ctx.font='500 26px sans-serif'; ctx.textAlign='center';
+    ctx.fillText('🎉 클리어!', W/2, H/2-20);
+    ctx.fillStyle='#c4b5fd'; ctx.font='15px sans-serif';
+    if (isBossLevel(state.level)) ctx.fillText('보스 처치! ❤️ 회복!', W/2, H/2+10);
+    else ctx.fillText('다음 레벨로 진행 중...', W/2, H/2+10);
+    ctx.textAlign='left';
+  }
+  if (state.gameOver && state.lives<=0) {
+    ctx.fillStyle='rgba(10,10,26,0.78)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#ef4444'; ctx.font='500 26px sans-serif'; ctx.textAlign='center';
+    ctx.fillText('GAME OVER', W/2, H/2-24);
+    ctx.fillStyle='#fca5a5'; ctx.font='15px sans-serif';
+    ctx.fillText(`최종 점수: ${state.score}점`, W/2, H/2+10);
+    ctx.textAlign='left';
+  }
+}
+
+// ── loop ─────────────────────────────────────────────────────────────────────
+function loop(ts) {
+  update(); draw();
+  if (state.won) {
+    setTimeout(() => {
+      state = initState(state.level+1, state.score, state.lives, state.bulletLevel, state.killedCount, state.powerShots, state.bulletTier);
+      levelEl.textContent = state.level;
+      updateKillBar(state);
+      animId = requestAnimationFrame(loop);
+    }, 1800);
+    return;
+  }
+  if (state.gameOver && state.lives<=0) {
+    setTimeout(()=>showOverlay(true), 1800); return;
+  }
+  animId = requestAnimationFrame(loop);
+}
+
+function showOverlay(isGameOver) {
+  const sc = state ? state.score : 0;
+  if (isGameOver && sc > bestScore) {
+    bestScore = sc;
+    localStorage.setItem('spaceShooterBest', bestScore);
+    bestScoreEl.textContent = bestScore;
+  }
+  overlay.innerHTML = isGameOver
+    ? `<div class="emoji">💀</div><h2>게임 오버</h2><p>최종 점수: <span>${sc}점</span><br>최고 점수: <span>${bestScore}점</span></p><button id="startBtn">다시 시작</button>`
+    : `<div class="emoji">🚀</div><h2>스페이스 슈터</h2>
+       <p>외계인 침략을 막아라!<br>적 처치 시 <span>10%</span> 확률로 💛 아이템 드롭 (총알+1)<br>
+       10발 명중 → 🔥 유도 강화탄 / 총알 <span>7개</span>마다 🔥 강탄 업그레이드<br>
+       <span>3스테이지마다</span> 보스 등장! 처치 시 ❤️ 회복</p>
+       <button id="startBtn">게임 시작</button>`;
+  overlay.style.display='flex';
+  document.getElementById('startBtn').onclick = startGame;
+}
+
+function startGame() {
+  state = initState(1, 0, INIT_LIVES, 1, 0, 0);
+  levelEl.textContent = 1;
+  livesEl.textContent = '❤️'.repeat(INIT_LIVES);
+  scoreEl.textContent = 0;
+  updateKillBar(state);
+  updateBulletUI(state);
+  overlay.style.display='none';
+  if (animId) cancelAnimationFrame(animId);
+  animId = requestAnimationFrame(loop);
+}
+
+document.addEventListener('keydown', e=>{ keys[e.key]=true; if(e.key===' ')e.preventDefault(); });
+document.addEventListener('keyup',   e=>{ keys[e.key]=false; });
+
+let touchLeft=false, touchRight=false;
+canvas.addEventListener('touchstart', e=>{
+  for(let t of e.changedTouches){
+    const tx = t.clientX-canvas.getBoundingClientRect().left;
+    if(tx<W/2) touchLeft=true; else touchRight=true;
+  }
+  keys['ArrowLeft']=touchLeft; keys['ArrowRight']=touchRight; keys[' ']=true;
+  e.preventDefault();
+},{passive:false});
+canvas.addEventListener('touchend', e=>{
+  touchLeft=false; touchRight=false;
+  keys['ArrowLeft']=false; keys['ArrowRight']=false; keys[' ']=false;
+  e.preventDefault();
+},{passive:false});
+
+document.getElementById('startBtn').onclick = startGame;
+</script>
+</body>
+</html>
